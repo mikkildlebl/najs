@@ -1,0 +1,27 @@
+{
+  "name": "najs",
+  "version": "0.1.0",
+  "description": "Pluggsida: klistra in det du ska plugga på och bli förhörd.",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc && vite build",
+    "preview": "vite preview"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mikkildlebl/najs.git"
+  },
+  "bugs": {
+    "url": "https://github.com/mikkildlebl/najs/issues"
+  },
+  "homepage": "https://github.com/mikkildlebl/najs#readme",
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.16.0"
+  },
+  "devDependencies": {
+    "typescript": "^7.0.2",
+    "vite": "^8.4.1"
+  },
+  "private": true,
+  "type": "module"
+}
