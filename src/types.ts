@@ -15,6 +15,21 @@ export interface Question {
   explanation: string;
 }
 
+/** One accepted answer in the game; rarer/deeper answers get a higher tier. */
+export interface GameAnswer {
+  answer: string;
+  variants: string[];
+  /** 1 = the obvious answer everyone thinks of … 5 = correct but rare, shows real knowledge. */
+  tier: number;
+  note: string;
+}
+
+/** An open prompt with many correct answers, e.g. "Nämn en orsak till …". */
+export interface GamePrompt {
+  prompt: string;
+  answers: GameAnswer[];
+}
+
 export interface Test {
   id: string;
   title: string;
@@ -24,6 +39,10 @@ export interface Test {
   source: "ai" | "local";
   /** Share of questions right on the first try, last round (0–1). */
   lastScore?: number;
+  /** Open prompts for the game. Missing on tests made without Claude. */
+  prompts?: GamePrompt[];
+  /** Best game score. */
+  best?: number;
 }
 
 export type KindFilter = "mixed" | QuestionKind;

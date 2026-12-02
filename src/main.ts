@@ -2,23 +2,15 @@ import "./style.css";
 import { buildManualPrompt, describeError, generateWithClaude, parseClaudeReply } from "./ai";
 import { isShortAnswerCorrect } from "./grade";
 import { generateLocally, guessTitle } from "./local";
+import { startGame } from "./game";
 import * as store from "./storage";
-import type { Draft, KindFilter, Method, Question, Test } from "./types";
-
-const app = document.querySelector<HTMLDivElement>("#app")!;
+import { $, app, esc, nav, on, setKeys, shell } from "./ui";
+import type { Draft, GamePrompt, KindFilter, Method, Question, Test } from "./types";
 
 // ---------- helpers ----------
 
-function esc(s: string): string {
-  return s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
-}
-
-function $(sel: string): HTMLElement {
-  return app.querySelector<HTMLElement>(sel)!;
-}
-
-function on(sel: string, ev: string, fn: (e: Event) => void): void {
-  app.querySelectorAll(sel).forEach((el) => el.addEventListener(ev, fn));
+function questionCount(n: number): string {
+  return `${n} förhörsfråg${n === 1 ? "a" : "or"}`;
 }
 
 function pct(x: number): string {
@@ -37,25 +29,6 @@ const KIND_LABEL: Record<Question["kind"], string> = {
   short: "Skriv svaret",
 };
 
-// Keyboard shortcuts are rebound per view.
-let keyHandler: ((e: KeyboardEvent) => void) | null = null;
-document.addEventListener("keydown", (e) => keyHandler?.(e));
-
-function shell(body: string, opts: { back?: boolean } = {}): void {
-  keyHandler = null;
-  app.innerHTML = `
-    <header class="top">
-      ${opts.back ? `<button class="link" id="nav-back">← Mina prov</button>` : `<span></span>`}
-      <button class="logo" id="nav-home">najs<span>.</span></button>
-      <button class="link" id="nav-settings">Inställningar</button>
-    </header>
-    <main>${body}</main>`;
-  on("#nav-home", "click", showHome);
-  on("#nav-back", "click", showHome);
-  on("#nav-settings", "click", showSettings);
-  window.scrollTo(0, 0);
-}
-
 // ---------- home ----------
 
 function showHome(): void {
@@ -67,23 +40,27 @@ function showHome(): void {
         <li class="card test-row">
           <button class="test-open" data-id="${t.id}">
             <strong>${esc(t.title)}</strong>
-            <small>${t.questions.length} frågor${
+            <small>${
+              t.prompts?.length
+                ? `🏔️ Spel${t.best ? ` · rekord ${t.best} p` : ""} · `
+                : ""
+            }${questionCount(t.questions.length)}${
               t.lastScore !== undefined ? ` · senast ${pct(t.lastScore)} rätt` : ""
             }</small>
           </button>
-          <button class="btn primary small" data-start="${t.id}">Plugga</button>
+          <button class="btn primary small" data-start="${t.id}">${t.prompts?.length ? "Spela" : "Plugga"}</button>
         </li>`,
         )
         .join("")}</ul>`
     : `<div class="empty card">
          <p><strong>Inga prov än.</strong></p>
-         <p>Klistra in det du ska plugga på, till exempel anteckningar, en text ur boken eller en gloslista, så gör najs förhörsfrågor av det.</p>
+         <p>Klistra in det du ska plugga på, till exempel anteckningar, en text ur boken eller en gloslista, så gör najs ett spel och förhörsfrågor av det.</p>
        </div>`;
 
   shell(`
     <section class="hero">
       <h1>Vad ska du plugga på?</h1>
-      <p>Lägg in materialet till provet, så förhör najs dig på det.</p>
+      <p>Lägg in materialet till provet och klättra mot toppen genom att kunna det.</p>
       <button class="btn primary big" id="new">+ Nytt prov</button>
     </section>
     <h2 class="section-title">Mina prov</h2>
@@ -93,7 +70,8 @@ function showHome(): void {
   on(".test-open", "click", (e) => showTest((e.currentTarget as HTMLElement).dataset.id!));
   on("[data-start]", "click", (e) => {
     const t = store.getTest((e.currentTarget as HTMLElement).dataset.start!);
-    if (t) startQuiz(t);
+    if (t?.prompts?.length) startGame(t);
+    else if (t) startQuiz(t);
   });
 }
 
@@ -102,7 +80,7 @@ function showHome(): void {
 function saveNewTest(
   existing: Test | undefined,
   draft: Draft,
-  generated: { title: string; questions: Question[] },
+  generated: { title: string; questions: Question[]; prompts?: GamePrompt[] },
   source: Test["source"],
 ): void {
   const test: Test = {
@@ -110,6 +88,7 @@ function saveNewTest(
     title: draft.title || generated.title,
     material: draft.material,
     questions: generated.questions,
+    prompts: generated.prompts?.length ? generated.prompts : undefined,
     createdAt: existing?.createdAt ?? Date.now(),
     source,
   };
@@ -150,7 +129,7 @@ la maison – huset">${esc(draft?.material ?? existing?.material ?? "")}</textar
         <span class="muted" id="charcount"></span>
       </div>
       <div class="row two">
-        <label>Antal frågor
+        <label>Antal förhörsfrågor
           <select id="count">${[5, 10, 15, 20, 30, 40]
             .map((n) => `<option ${n === count ? "selected" : ""}>${n}</option>`)
             .join("")}</select>
@@ -183,7 +162,7 @@ la maison – huset">${esc(draft?.material ?? existing?.material ?? "")}</textar
             : `Kräver en API-nyckel. <button type="button" class="link" id="to-settings">Lägg till</button>`,
           !apiKey,
         )}
-        ${methodOption("local", "najs, utan AI", "Enklare frågor: lucktext och glosor.")}
+        ${methodOption("local", "najs, utan AI", "Bara enklare förhörsfrågor (lucktext och glosor), inget spel.")}
       </fieldset>
       <p class="error" id="error" hidden></p>
       <button class="btn primary big" id="go" type="submit">Skapa frågor</button>
@@ -336,22 +315,33 @@ function showTest(id: string): void {
     `
     <section class="card test-head">
       <h1>${esc(test.title)}</h1>
-      <p class="muted">${test.questions.length} frågor · ${[
+      <p class="muted">${test.prompts?.length ? `${test.prompts.length} spelfrågor · ` : ""}${questionCount(test.questions.length)} · ${[
         counts.mc && `${counts.mc} flerval`,
         counts.tf && `${counts.tf} sant/falskt`,
         counts.short && `${counts.short} skriv svaret`,
       ]
         .filter(Boolean)
         .join(", ")}${test.source === "ai" ? " · gjorda av Claude" : ""}</p>
-      ${test.lastScore !== undefined ? `<p>Senaste rundan: <strong>${pct(test.lastScore)}</strong> rätt direkt.</p>` : ""}
-      <button class="btn primary big" id="start">Starta förhör</button>
+      ${test.best ? `<p>Ditt rekord i spelet: <strong>${test.best} poäng</strong>.</p>` : ""}
+      ${test.lastScore !== undefined ? `<p>Senaste förhöret: <strong>${pct(test.lastScore)}</strong> rätt direkt.</p>` : ""}
+      ${
+        test.prompts?.length
+          ? `<button class="btn primary big" id="play">🏔️ Spela Klättra</button>
+             <p class="muted game-tip">Skriv egna svar på öppna frågor. Ju ovanligare rätt svar, desto högre klättrar du.</p>`
+          : `<p class="hint">Spelet kräver att Claude gör frågorna. Klicka ”Gör nya frågor” och välj Claude.</p>`
+      }
+      ${
+        test.questions.length
+          ? `<button class="btn ${test.prompts?.length ? "" : "primary big"}" id="start">Förhör mig</button>`
+          : ""
+      }
       <div class="row actions">
         <button class="btn" id="regen">Gör nya frågor</button>
         <button class="btn danger" id="delete">Ta bort</button>
       </div>
     </section>
     <details class="card">
-      <summary>Visa alla frågor och svar</summary>
+      <summary>Visa förhörsfrågorna och svaren</summary>
       <ol class="qlist">${test.questions
         .map(
           (q) => `<li><span>${esc(q.prompt)}</span><br><small class="muted">${KIND_LABEL[q.kind]}</small> →
@@ -366,6 +356,7 @@ function showTest(id: string): void {
     { back: true },
   );
 
+  on("#play", "click", () => startGame(test));
   on("#start", "click", () => startQuiz(test));
   on("#regen", "click", () => showEditor(test));
   on("#delete", "click", () => {
@@ -488,7 +479,7 @@ function showQuestion(quiz: Quiz): void {
 
   if (q.kind === "short") ($("#answer") as HTMLInputElement).focus();
 
-  keyHandler = (e) => {
+  setKeys((e) => {
     if (answered || e.target instanceof HTMLInputElement) return;
     const key = e.key.toLowerCase();
     if (q.kind === "mc" && /^[1-9]$/.test(key)) {
@@ -498,7 +489,7 @@ function showQuestion(quiz: Quiz): void {
     } else if (q.kind === "tf" && key === "f") {
       app.querySelector<HTMLButtonElement>(`.option[data-b="0"]`)?.click();
     }
-  };
+  });
 }
 
 function mark(quiz: Quiz, qi: number, correct: boolean): void {
@@ -545,12 +536,12 @@ function showFeedback(quiz: Quiz, q: Question, qi: number, correct: boolean, giv
     next();
   });
   ($("#next") as HTMLButtonElement).focus();
-  keyHandler = (e) => {
+  setKeys((e) => {
     if (e.key === "Enter") {
       e.preventDefault();
       next();
     }
-  };
+  });
 }
 
 function showResults(quiz: Quiz): void {
@@ -641,4 +632,7 @@ function showSettings(): void {
   });
 }
 
+nav.home = showHome;
+nav.settings = showSettings;
+nav.test = showTest;
 showHome();

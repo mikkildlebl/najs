@@ -152,3 +152,42 @@ details summary { cursor: pointer; font-weight: 600; }
 .step details textarea { margin-top: 8px; font-size: 0.85rem; }
 a.btn { text-decoration: none; }
 .step .hint { margin-top: 12px; }
+
+/* ---------- Klättra (game) ---------- */
+.mountain { display: block; width: 110px; height: auto; flex: none; }
+.mountain.big { width: 100%; max-width: 320px; margin: 0 auto; }
+.m-main { fill: var(--accent); opacity: 0.85; }
+.m-back { fill: var(--accent); opacity: 0.35; }
+.m-snow { fill: #fff; }
+.m-path { stroke: #ffd166; stroke-width: 4; stroke-linecap: round; stroke-dasharray: 2 7; fill: none; }
+.m-climber { fill: #ffd166; stroke: var(--card); stroke-width: 3; }
+.m-flag { font-size: 16px; }
+.climb-head { display: flex; align-items: flex-end; gap: 16px; margin: 4px 0 12px; }
+.climb-stats { flex: 1; display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.climb-stats div { display: flex; flex-direction: column; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 8px 10px; }
+.climb-stats .muted { font-size: 0.8rem; }
+.climb-stats strong { font-size: 1.15rem; font-variant-numeric: tabular-nums; }
+.round-prompt { font-size: 1.5rem; }
+.timer { height: 6px; background: var(--line); border-radius: 99px; overflow: hidden; margin: 0 0 14px; }
+.timer div { height: 100%; width: 100%; background: var(--good); transition: width 0.1s linear; }
+.timer div.low { background: var(--bad); }
+.tip { font-size: 0.9rem; margin: 12px 0 0; }
+.gain { font-weight: 700; color: var(--good); }
+.answers-title { font-size: 1rem; margin: 18px 0 8px; }
+.answers { list-style: none; padding: 0; margin: 0 0 16px; display: grid; gap: 6px; }
+.answers li { padding: 8px 12px; border-radius: 10px; border: 1px solid var(--line); }
+.answers li.mine { border: 2px solid var(--good); background: var(--good-soft); }
+.answer-line { display: flex; justify-content: space-between; gap: 10px; align-items: baseline; }
+.tier { font-size: 0.8rem; font-weight: 700; padding: 2px 8px; border-radius: 99px; white-space: nowrap; background: var(--accent-soft); color: var(--accent); }
+.tier.t4, .tier.t5 { background: #ffd166; color: #5a3d00; }
+.climb-result .score { margin-top: 0; }
+.record { color: var(--good); font-weight: 700; }
+.game-tip { margin: 8px 0 16px; }
+.test-head #start { margin-top: 4px; }
+@media (max-width: 520px) {
+  .mountain { width: 80px; }
+  .climb-stats { grid-template-columns: repeat(3, 1fr); gap: 6px; }
+  .climb-stats strong { font-size: 1rem; }
+  .round-prompt { font-size: 1.3rem; }
+}
+.climb-result .mountain.big { margin-bottom: 12px; }

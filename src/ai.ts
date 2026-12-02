@@ -1,14 +1,42 @@
 import Anthropic from "@anthropic-ai/sdk";
-import type { KindFilter, Question } from "./types";
+import type { GamePrompt, KindFilter, Question } from "./types";
 
 const MODEL = "claude-opus-5-5";
+
+/** Open prompts made per test; each game picks 7 of them. */
+export const GAME_PROMPTS = 12;
 
 const SCHEMA = {
   type: "object",
   additionalProperties: false,
-  required: ["title", "questions"],
+  required: ["title", "prompts", "questions"],
   properties: {
     title: { type: "string", description: "Kort namn på provet/ämnet." },
+    prompts: {
+      type: "array",
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["prompt", "answers"],
+        properties: {
+          prompt: { type: "string" },
+          answers: {
+            type: "array",
+            items: {
+              type: "object",
+              additionalProperties: false,
+              required: ["answer", "variants", "tier", "note"],
+              properties: {
+                answer: { type: "string" },
+                variants: { type: "array", items: { type: "string" } },
+                tier: { type: "integer", enum: [1, 2, 3, 4, 5] },
+                note: { type: "string" },
+              },
+            },
+          },
+        },
+      },
+    },
     questions: {
       type: "array",
       items: {
@@ -37,19 +65,28 @@ const SCHEMA = {
   },
 } as const;
 
-const SYSTEM = `Du gör förhörsfrågor åt en elev som pluggar inför ett prov. Eleven klistrar in sitt material (anteckningar, en text ur boken, en gloslista, en instuderingslista).
+const SYSTEM = `Du gör ett pluggspel åt en elev som pluggar inför ett prov. Eleven klistrar in sitt material (anteckningar, en text ur boken, en gloslista, en instuderingslista).
 
-Regler:
-- Varje fråga ska gå att besvara med hjälp av materialet. Hitta inte på fakta som inte står där.
-- Täck hela materialet, inte bara början. Prioritera det som troligast kommer på provet: begrepp, samband, orsaker och följder, årtal, namn, definitioner.
+Allmänt:
+- Allt ska gå att besvara med hjälp av materialet. Hitta inte på fakta som inte står där.
+- Täck hela materialet, inte bara början. Prioritera det som troligast kommer på provet.
+- Skriv på samma språk som materialet. Är det en gloslista, fråga om glosorna.
+- "title": ett kort namn på ämnet, t.ex. "Franska revolutionen" eller "Spanska glosor v. 12".
+
+Del 1: "prompts", öppna frågor till spelet.
+- Varje fråga ska ha MÅNGA rätta svar i materialet, minst 5 och gärna 8–15. Till exempel "Nämn en orsak till …", "Nämn ett begrepp som hör ihop med …", "Nämn en person som …", "Nämn ett spanskt ord för något i köket". Undvik frågor med bara ett rätt svar.
+- Eleven skriver ett kort svar (1–4 ord). Varje svar i "answers" ska därför vara kort.
+- "tier" säger hur ovanligt och kunnigt svaret är: 1 = det mest uppenbara svaret som nästan alla kommer på, 2 = vanligt, 3 = bra, 4 = smart och mindre känt, 5 = rätt men ovanligt, en detalj som visar att man verkligen kan materialet. Ha med svar på flera olika nivåer i varje fråga, men bara några få på nivå 1.
+- "variants": andra sätt att skriva samma svar (stavningar, med/utan artikel, synonymer, förkortningar).
+- "note": en kort mening om varför svaret stämmer, utifrån materialet. Eleven läser den efteråt för att lära sig.
+
+Del 2: "questions", vanliga förhörsfrågor.
 - Blanda lätta faktafrågor med frågor som kräver förståelse.
-- Skriv frågorna på samma språk som materialet. Är det en gloslista, fråga efter översättningen.
 - Fälttyper:
   - "mc" (flerval): exakt 4 alternativ i "options", rätt alternativ i "correct_index" (0–3). Felaktiga alternativ ska vara rimliga, ungefär lika långa som det rätta och inte uppenbart fel. Variera rätt plats. Sätt correct_bool=false och accepted_answers=[].
   - "tf" (sant/falskt): ett påstående i "prompt", svaret i "correct_bool". Ungefär hälften ska vara falska; ett falskt påstående ändrar en viktig detalj. options=[], correct_index=0, accepted_answers=[].
-  - "short" (skriv svaret): svaret ska vara 1–4 ord. Lägg alla rimliga varianter i "accepted_answers" (stavningar, med/utan artikel, synonymer). options=[], correct_index=0, correct_bool=false.
-- "explanation": 1–2 meningar som förklarar rätt svar utifrån materialet, så att eleven lär sig av ett fel.
-- "title": ett kort namn på ämnet, t.ex. "Franska revolutionen" eller "Spanska glosor v. 12".`;
+  - "short" (skriv svaret): svaret ska vara 1–4 ord. Lägg alla rimliga varianter i "accepted_answers". options=[], correct_index=0, correct_bool=false.
+- "explanation": 1–2 meningar som förklarar rätt svar utifrån materialet, så att eleven lär sig av ett fel.`;
 
 const KIND_TEXT: Record<KindFilter, string> = {
   mixed: "Blanda typerna: ungefär hälften flerval, en fjärdedel sant/falskt och en fjärdedel skriv-svaret.",
@@ -71,10 +108,11 @@ interface RawQuestion {
 export interface Generated {
   title: string;
   questions: Question[];
+  prompts: GamePrompt[];
 }
 
 function userMessage(material: string, count: number, kinds: KindFilter): string {
-  return `<material>\n${material}\n</material>\n\nGör ${count} frågor. ${KIND_TEXT[kinds]}`;
+  return `<material>\n${material}\n</material>\n\nGör ${GAME_PROMPTS} öppna frågor till spelet och ${count} förhörsfrågor. ${KIND_TEXT[kinds]}`;
 }
 
 /** Validate and convert questions in the JSON shape above, tolerating missing fields. */
@@ -82,14 +120,32 @@ function toGenerated(data: unknown): Generated {
   const obj = (Array.isArray(data) ? { questions: data } : data) as {
     title?: unknown;
     questions?: Partial<RawQuestion>[];
+    prompts?: unknown[];
   } | null;
-  if (!obj || !Array.isArray(obj.questions)) {
+  if (!obj || (!Array.isArray(obj.questions) && !Array.isArray(obj.prompts))) {
     throw new Error("Hittade inga frågor i svaret.");
   }
   const strings = (v: unknown) =>
-    Array.isArray(v) ? v.filter((x): x is string => typeof x === "string" && x.trim() !== "") : [];
+    Array.isArray(v)
+      ? v.filter((x): x is string => typeof x === "string" && x.trim() !== "").map((x) => x.trim())
+      : [];
 
-  const questions = obj.questions.flatMap((q): Question[] => {
+  const prompts = (obj.prompts ?? []).flatMap((raw): GamePrompt[] => {
+    const p = raw as { prompt?: unknown; answers?: unknown[] } | null;
+    const prompt = typeof p?.prompt === "string" ? p.prompt.trim() : "";
+    if (!prompt || !Array.isArray(p?.answers)) return [];
+    const answers = p.answers.flatMap((rawA) => {
+      const a = rawA as { answer?: unknown; variants?: unknown; tier?: unknown; note?: unknown } | null;
+      const answer = typeof a?.answer === "string" ? a.answer.trim() : "";
+      if (!answer) return [];
+      const tier = Math.min(5, Math.max(1, Math.round(Number(a?.tier) || 1)));
+      return [{ answer, variants: strings(a?.variants), tier, note: typeof a?.note === "string" ? a.note : "" }];
+    });
+    // A prompt with only one or two answers is not a good game round.
+    return answers.length >= 3 ? [{ prompt, answers }] : [];
+  });
+
+  const questions = (obj.questions ?? []).flatMap((q): Question[] => {
     if (!q || typeof q !== "object") return [];
     const kind = q.kind === "mc" || q.kind === "tf" || q.kind === "short" ? q.kind : null;
     const prompt = typeof q.prompt === "string" ? q.prompt.trim() : "";
@@ -112,9 +168,11 @@ function toGenerated(data: unknown): Generated {
     ];
   });
 
-  if (questions.length === 0) throw new Error("Hittade inga giltiga frågor i svaret.");
+  if (questions.length === 0 && prompts.length === 0) {
+    throw new Error("Hittade inga giltiga frågor i svaret.");
+  }
   const title = typeof obj.title === "string" && obj.title.trim() ? obj.title.trim() : "Nytt prov";
-  return { title, questions };
+  return { title, questions, prompts };
 }
 
 /**
@@ -129,6 +187,12 @@ Svara ENBART med JSON i ett kodblock, utan någon annan text före eller efter, 
 \`\`\`json
 {
   "title": "Ämnets namn",
+  "prompts": [
+    { "prompt": "Nämn en …", "answers": [
+      { "answer": "svar", "variants": ["annan stavning"], "tier": 1, "note": "Varför det stämmer." },
+      { "answer": "ovanligt svar", "variants": [], "tier": 5, "note": "Varför det stämmer." }
+    ] }
+  ],
   "questions": [
     { "kind": "mc", "prompt": "Fråga?", "options": ["A", "B", "C", "D"], "correct_index": 0, "correct_bool": false, "accepted_answers": [], "explanation": "Förklaring." },
     { "kind": "tf", "prompt": "Påstående.", "options": [], "correct_index": 0, "correct_bool": true, "accepted_answers": [], "explanation": "Förklaring." },
