@@ -1,9 +1,9 @@
 import "./style.css";
-import { describeError, generateWithClaude } from "./ai";
+import { buildManualPrompt, describeError, generateWithClaude, parseClaudeReply } from "./ai";
 import { isShortAnswerCorrect } from "./grade";
 import { generateLocally, guessTitle } from "./local";
 import * as store from "./storage";
-import type { KindFilter, Question, Test } from "./types";
+import type { Draft, KindFilter, Method, Question, Test } from "./types";
 
 const app = document.querySelector<HTMLDivElement>("#app")!;
 
@@ -99,21 +99,51 @@ function showHome(): void {
 
 // ---------- editor / generate ----------
 
-function showEditor(existing?: Test): void {
-  const { apiKey } = store.loadSettings();
+function saveNewTest(
+  existing: Test | undefined,
+  draft: Draft,
+  generated: { title: string; questions: Question[] },
+  source: Test["source"],
+): void {
+  const test: Test = {
+    id: existing?.id ?? store.newId(),
+    title: draft.title || generated.title,
+    material: draft.material,
+    questions: generated.questions,
+    createdAt: existing?.createdAt ?? Date.now(),
+    source,
+  };
+  store.upsertTest(test);
+  showTest(test.id);
+}
+
+function showEditor(existing?: Test, draft?: Draft): void {
+  const settings = store.loadSettings();
+  const { apiKey } = settings;
+  let method: Method = settings.method ?? (apiKey ? "api" : "manual");
+  if (method === "api" && !apiKey) method = "manual";
+  const count = draft?.count ?? 15;
+  const kinds = draft?.kinds ?? "mixed";
+
+  const methodOption = (value: Method, title: string, text: string, disabled = false) => `
+    <label class="method ${disabled ? "disabled" : ""}">
+      <input type="radio" name="method" value="${value}" ${method === value ? "checked" : ""} ${disabled ? "disabled" : ""}>
+      <span><strong>${title}</strong><small>${text}</small></span>
+    </label>`;
+
   shell(
     `
     <h1>${existing ? "Gör nya frågor" : "Nytt prov"}</h1>
     <form id="editor" class="card form">
       <label><span>Namn på provet <span class="muted">(valfritt)</span></span>
-        <input id="title" type="text" maxlength="80" placeholder="T.ex. Franska revolutionen" value="${esc(existing?.title ?? "")}">
+        <input id="title" type="text" maxlength="80" placeholder="T.ex. Franska revolutionen" value="${esc(draft?.title ?? existing?.title ?? "")}">
       </label>
       <label>Materialet
         <textarea id="material" rows="14" required placeholder="Klistra in anteckningar, en text ur boken, en instuderingslista eller glosor.
 
 Glosor och begrepp funkar bäst en per rad:
 fotosyntes – när växter gör socker av ljus, vatten och koldioxid
-la maison – huset">${esc(existing?.material ?? "")}</textarea>
+la maison – huset">${esc(draft?.material ?? existing?.material ?? "")}</textarea>
       </label>
       <div class="row">
         <label class="file">📄 Ladda upp textfil<input id="file" type="file" accept=".txt,.md,.csv,text/plain" hidden></label>
@@ -122,23 +152,39 @@ la maison – huset">${esc(existing?.material ?? "")}</textarea>
       <div class="row two">
         <label>Antal frågor
           <select id="count">${[5, 10, 15, 20, 30, 40]
-            .map((n) => `<option ${n === 15 ? "selected" : ""}>${n}</option>`)
+            .map((n) => `<option ${n === count ? "selected" : ""}>${n}</option>`)
             .join("")}</select>
         </label>
         <label>Typ av frågor
-          <select id="kinds">
-            <option value="mixed">Blandat</option>
-            <option value="mc">Flerval</option>
-            <option value="tf">Sant eller falskt</option>
-            <option value="short">Skriv svaret</option>
-          </select>
+          <select id="kinds">${(
+            [
+              ["mixed", "Blandat"],
+              ["mc", "Flerval"],
+              ["tf", "Sant eller falskt"],
+              ["short", "Skriv svaret"],
+            ] as const
+          )
+            .map(([v, t]) => `<option value="${v}" ${v === kinds ? "selected" : ""}>${t}</option>`)
+            .join("")}</select>
         </label>
       </div>
-      <p class="hint ${apiKey ? "ok" : ""}">${
-        apiKey
-          ? "✨ Claude läser materialet och gör frågorna."
-          : `Utan API-nyckel gör najs enklare frågor själv (lucktext och glosor). <button type="button" class="link" id="to-settings">Lägg till en Claude-nyckel</button> för riktiga förståelsefrågor.`
-      }</p>
+      <fieldset class="methods">
+        <legend>Vem gör frågorna?</legend>
+        ${methodOption(
+          "manual",
+          "Claude, via kopiera och klistra in",
+          "Funkar med ditt vanliga Claude-konto. Du kopierar en text till Claude och klistrar in svaret här.",
+        )}
+        ${methodOption(
+          "api",
+          "Claude, automatiskt",
+          apiKey
+            ? "Med din API-nyckel."
+            : `Kräver en API-nyckel. <button type="button" class="link" id="to-settings">Lägg till</button>`,
+          !apiKey,
+        )}
+        ${methodOption("local", "najs, utan AI", "Enklare frågor: lucktext och glosor.")}
+      </fieldset>
       <p class="error" id="error" hidden></p>
       <button class="btn primary big" id="go" type="submit">Skapa frågor</button>
     </form>`,
@@ -166,65 +212,114 @@ la maison – huset">${esc(existing?.material ?? "")}</textarea>
 
   on("#editor", "submit", async (e) => {
     e.preventDefault();
-    const text = material.value.trim();
-    const count = Number(($("#count") as HTMLSelectElement).value);
-    const kinds = ($("#kinds") as HTMLSelectElement).value as KindFilter;
-    const titleInput = ($("#title") as HTMLInputElement).value.trim();
+    const current: Draft = {
+      title: ($("#title") as HTMLInputElement).value.trim(),
+      material: material.value.trim(),
+      count: Number(($("#count") as HTMLSelectElement).value),
+      kinds: ($("#kinds") as HTMLSelectElement).value as KindFilter,
+    };
+    const chosen = (app.querySelector<HTMLInputElement>('input[name="method"]:checked')?.value ??
+      "manual") as Method;
     const errorEl = $("#error");
     const go = $("#go") as HTMLButtonElement;
     errorEl.hidden = true;
 
-    if (text.split(/\s+/).length < 8) {
+    if (current.material.split(/\s+/).length < 8) {
       errorEl.textContent = "Lägg in lite mer material först.";
       errorEl.hidden = false;
       return;
     }
+    store.saveSettings({ ...store.loadSettings(), method: chosen });
+
+    if (chosen === "manual") return showManual(existing, current);
 
     go.disabled = true;
-    go.textContent = apiKey ? "Claude läser materialet…" : "Skapar frågor…";
+    go.textContent = chosen === "api" ? "Claude läser materialet…" : "Skapar frågor…";
 
     try {
-      let title: string;
-      let questions: Question[];
-      let source: Test["source"];
-      if (apiKey) {
+      if (chosen === "api") {
         const res = await generateWithClaude({
           apiKey,
-          material: text,
-          count,
-          kinds,
+          material: current.material,
+          count: current.count,
+          kinds: current.kinds,
           onProgress: (chars) => {
             go.textContent = `Claude skriver frågor… (${Math.round(chars / 1000)}k tecken)`;
           },
         });
-        title = titleInput || res.title;
-        questions = res.questions;
-        source = "ai";
+        saveNewTest(existing, current, res, "ai");
       } else {
-        questions = generateLocally(text, count, kinds);
-        title = titleInput || guessTitle(text);
-        source = "local";
+        const questions = generateLocally(current.material, current.count, current.kinds);
         if (questions.length === 0) {
           throw new Error(
             "Hittade inget att fråga om. Skriv hela meningar, eller en glosa/ett begrepp per rad (”ord – förklaring”).",
           );
         }
+        saveNewTest(existing, current, { title: guessTitle(current.material), questions }, "local");
       }
-      const test: Test = {
-        id: existing?.id ?? store.newId(),
-        title,
-        material: text,
-        questions,
-        createdAt: existing?.createdAt ?? Date.now(),
-        source,
-      };
-      store.upsertTest(test);
-      showTest(test.id);
     } catch (err) {
       errorEl.textContent = describeError(err);
       errorEl.hidden = false;
       go.disabled = false;
       go.textContent = "Skapa frågor";
+    }
+  });
+}
+
+/** Copy a prompt to claude.ai by hand, then paste the reply back. */
+function showManual(existing: Test | undefined, draft: Draft): void {
+  const prompt = buildManualPrompt(draft.material, draft.count, draft.kinds);
+  shell(
+    `
+    <h1>Fråga Claude</h1>
+    <section class="card step">
+      <h2><span class="num">1</span> Kopiera texten till Claude</h2>
+      <p class="muted">Texten innehåller ditt material och instruktioner för hur frågorna ska se ut.</p>
+      <div class="row">
+        <button class="btn primary" id="copy">📋 Kopiera texten</button>
+        <a class="btn" href="https://claude.ai/new" target="_blank" rel="noopener">Öppna Claude ↗</a>
+      </div>
+      <p class="hint ok" id="copied" hidden>Kopierat! Klistra in det i en ny chatt hos Claude och skicka.</p>
+      <details>
+        <summary>Visa texten</summary>
+        <textarea id="prompt" readonly rows="10">${esc(prompt)}</textarea>
+      </details>
+    </section>
+    <section class="card step">
+      <h2><span class="num">2</span> Klistra in Claudes svar</h2>
+      <p class="muted">Kopiera hela svaret (kopiera-knappen under svaret hos Claude) och klistra in det här.</p>
+      <form id="paste" class="form">
+        <textarea id="reply" rows="8" placeholder='{ "title": …, "questions": [ … ] }'></textarea>
+        <p class="error" id="error" hidden></p>
+        <button class="btn primary big" type="submit">Skapa provet</button>
+      </form>
+    </section>
+    <button class="link quit" id="edit">← Ändra materialet</button>`,
+    { back: true },
+  );
+
+  on("#copy", "click", async () => {
+    const area = $("#prompt") as HTMLTextAreaElement;
+    try {
+      await navigator.clipboard.writeText(prompt);
+    } catch {
+      // Clipboard API can be unavailable (e.g. http); fall back to selecting the text.
+      (area.closest("details") as HTMLDetailsElement).open = true;
+      area.select();
+      document.execCommand("copy");
+    }
+    $("#copied").hidden = false;
+  });
+  on("#edit", "click", () => showEditor(existing, draft));
+  on("#paste", "submit", (e) => {
+    e.preventDefault();
+    const errorEl = $("#error");
+    errorEl.hidden = true;
+    try {
+      saveNewTest(existing, draft, parseClaudeReply(($("#reply") as HTMLTextAreaElement).value), "ai");
+    } catch (err) {
+      errorEl.textContent = err instanceof Error ? err.message : String(err);
+      errorEl.hidden = false;
     }
   });
 }

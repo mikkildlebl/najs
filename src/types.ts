@@ -28,6 +28,17 @@ export interface Test {
 
 export type KindFilter = "mixed" | QuestionKind;
 
+/** Who writes the questions: Claude via API key, Claude via copy-paste, or najs itself. */
+export type Method = "api" | "manual" | "local";
+
 export interface Settings {
   apiKey: string;
+  method?: Method;
+}
+
+export interface Draft {
+  title: string;
+  material: string;
+  count: number;
+  kinds: KindFilter;
 }

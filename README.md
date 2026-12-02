@@ -11,10 +11,11 @@ En pluggsida: klistra in det du ska ha prov på, så förhör najs dig på det.
 
 Proven sparas i webbläsaren (localStorage), så de finns kvar till nästa gång.
 
-### Två sätt att göra frågor
+### Tre sätt att göra frågor
 
-- **Med Claude (rekommenderas):** lägg in en API-nyckel från [platform.claude.com](https://platform.claude.com/settings/keys) under *Inställningar*. Claude läser materialet och gör förståelsefrågor med förklaringar. Nyckeln sparas bara i din webbläsare och skickas direkt till Anthropic.
-- **Utan nyckel:** najs gör enklare frågor själv. Lucktext av vanlig text (årtal, namn, nyckelord) och glosfrågor av listor med en glosa eller ett begrepp per rad:
+- **Claude, via kopiera och klistra in (standard):** najs gör en färdig text med ditt material och instruktioner. Kopiera den till [claude.ai](https://claude.ai/new), skicka, och klistra in Claudes svar på sidan. Det funkar med ett vanligt Claude-konto, utan API-nyckel.
+- **Claude, automatiskt:** lägg in en API-nyckel från [platform.claude.com](https://platform.claude.com/settings/keys) under *Inställningar*, så gör najs allt själv. Nyckeln sparas bara i din webbläsare och skickas direkt till Anthropic. Det kostar lite API-pengar varje gång du skapar frågor.
+- **najs, utan AI:** enklare frågor. Lucktext av vanlig text (årtal, namn, nyckelord) och glosfrågor av listor med en glosa eller ett begrepp per rad:
 
   ```
   fotosyntes – när växter gör socker av ljus, vatten och koldioxid

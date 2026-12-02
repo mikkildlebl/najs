@@ -137,3 +137,18 @@ details summary { cursor: pointer; font-weight: 600; }
   .row.two { grid-template-columns: 1fr; }
   .card { padding: 16px; }
 }
+
+.methods { border: 0; padding: 0; margin: 0; display: grid; gap: 8px; }
+.methods legend { font-weight: 600; margin-bottom: 6px; padding: 0; }
+.form .method { flex-direction: row; align-items: flex-start; gap: 12px; font-weight: 400; padding: 12px 14px; border: 2px solid var(--line); border-radius: 12px; cursor: pointer; }
+.form .method:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); }
+.form .method.disabled { opacity: 0.6; cursor: default; }
+.method input { margin-top: 4px; accent-color: var(--accent); }
+.method span { display: flex; flex-direction: column; }
+.method small { color: var(--muted); }
+.step h2 { display: flex; align-items: center; gap: 10px; }
+.step .num { display: inline-grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; background: var(--accent); color: #fff; font-size: 1rem; flex: none; }
+.step details { margin-top: 12px; }
+.step details textarea { margin-top: 8px; font-size: 0.85rem; }
+a.btn { text-decoration: none; }
+.step .hint { margin-top: 12px; }
